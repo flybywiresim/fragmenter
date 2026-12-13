@@ -45,11 +45,11 @@ export class ModuleDownloader extends (EventEmitter as new () => TypedEventEmitt
     async startDownload(destDir: string): Promise<boolean> {
         this.ctx.currentPhase = { op: FragmenterOperation.InstallModuleDownload, module: this.module, moduleIndex: this.moduleIndex };
 
-        this.probedModuleFileSize = await this.probeModuleCompleteFileSize();
-
         const moduleSplitFileCount = this.module.splitFileCount;
 
         if (Number.isFinite(moduleSplitFileCount) && moduleSplitFileCount > 0) {
+            this.probedModuleFileSize = await this.probeSplitFileTotalSize(moduleSplitFileCount);
+
             this.ctx.logInfo(`[ModuleDownloader] Downloading module file '${this.module.name}' in ${moduleSplitFileCount} parts`);
 
             await this.downloadModuleFileParts(destDir);
@@ -58,6 +58,8 @@ export class ModuleDownloader extends (EventEmitter as new () => TypedEventEmitt
 
             return this.mergeModuleFileParts(destDir);
         } else {
+            this.probedModuleFileSize = await this.probeModuleCompleteFileSize();
+
             this.ctx.logInfo(`[ModuleDownloader] Downloading module file '${this.module.name}'`);
 
             const ret = await this.downloadModuleFile(destDir);
@@ -91,6 +93,37 @@ export class ModuleDownloader extends (EventEmitter as new () => TypedEventEmitt
         return undefined;
     }
 
+    private async probeSplitFileTotalSize(numParts: number) {
+        let total = 0;
+
+        for (let i = 0; i < numParts; i++) {
+            const partIndexString = (i + 1).toString()
+                .padStart(numParts.toString().length, '0');
+            const partFileName = `${this.module.name}.zip.sf-part${partIndexString}`;
+
+            const url = urljoin(this.baseUrl, partFileName);
+
+            try {
+                // eslint-disable-next-line no-await-in-loop
+                const length = parseInt((await Axios.head(url)).headers['content-length']);
+
+                if (!Number.isFinite(length)) {
+                    this.ctx.logWarn(`[ModuleDownloader] Could not probe size of part #${i + 1} - falling back to manifest size`);
+
+                    return undefined;
+                }
+
+                total += length;
+            } catch (e) {
+                this.ctx.logWarn(`[ModuleDownloader] Could not probe size of part #${i + 1}: ${e.message} - falling back to manifest size`);
+
+                return undefined;
+            }
+        }
+
+        return total;
+    }
+
     private async downloadModuleFile(destDir: string): Promise<boolean> {
         const fileName = `${this.module.name}.zip`;
 
@@ -105,10 +138,10 @@ export class ModuleDownloader extends (EventEmitter as new () => TypedEventEmitt
         const downloader = new FileDownloader(this.ctx, url, this.retryCount > 0);
 
         // eslint-disable-next-line no-loop-func
-        downloader.on('progress', (loaded) => {
+        downloader.on('progress', (loaded, total) => {
             this.emit('progress', {
                 loaded,
-                total: this.probedModuleFileSize ?? this.module.completeFileSize,
+                total: total ?? this.probedModuleFileSize ?? this.module.completeFileSize,
                 partLoaded: undefined,
                 partTotal: undefined,
                 partIndex: undefined,
