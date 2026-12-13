@@ -7,6 +7,7 @@ import { FragmenterError, FragmenterErrorCode, UnrecoverableErrors } from '../er
 import { FragmenterContext } from '../core';
 
 export interface StreamDownloaderEvents {
+    'response': (status: number) => void,
     'progress': (loaded: number) => void,
     'error': (error: any) => void,
 }
@@ -14,6 +15,7 @@ export interface StreamDownloaderEvents {
 export interface StreamDownloaderResult {
     buffers: Buffer[],
     bytesWritten: number,
+    status?: number,
     error?: FragmenterError,
 }
 
@@ -39,6 +41,10 @@ export class StreamDownloader extends (EventEmitter as new () => TypedEventEmitt
         try {
             // TODO add cache-busting parameters
             downloadStream = await this.getReadStream(startIndex, this.downloadUrl);
+
+            ret.status = downloadStream.status;
+
+            this.emit('response', downloadStream.status);
         } catch (e) {
             this.emit('error', e);
 

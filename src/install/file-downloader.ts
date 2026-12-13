@@ -66,8 +66,14 @@ export class FileDownloader extends (EventEmitter as new () => TypedEventEmitter
         let retryCount = 0;
 
         if (serverSupportsRanges) {
+            let streamBaseOffset = 0;
+
+            fileStreamDownloader.on('response', (status) => {
+                streamBaseOffset = loadedBytes > 0 && status === 206 ? loadedBytes : 0;
+            });
+
             fileStreamDownloader.on('progress', (progress) => {
-                this.emit('progress', loadedBytes + progress, fileSize);
+                this.emit('progress', streamBaseOffset + progress, fileSize);
             });
 
             fileStreamDownloader.on('error', (error) => {
@@ -77,7 +83,11 @@ export class FileDownloader extends (EventEmitter as new () => TypedEventEmitter
             const fileChunks: Buffer[] = [];
 
             while (retryCount < 5) {
-                const { buffers, error } = await fileStreamDownloader.downloadFrom(loadedBytes);
+                const { buffers, error, status } = await fileStreamDownloader.downloadFrom(loadedBytes);
+
+                if (loadedBytes > 0 && status !== undefined && status !== 206) {
+                    fileChunks.length = 0;
+                }
 
                 fileChunks.push(...buffers);
 
